@@ -11,7 +11,6 @@ image = { workspace = true }
 rxing = { workspace = true }
 jxl-oxide = { workspace = true }
 heifer = { workspace = true }
-oxideav-avif = { workspace = true }
 hayro-jpeg2000 = { workspace = true }
 hayro-jbig2 = { workspace = true }
 oxideav-pcx = { workspace = true }

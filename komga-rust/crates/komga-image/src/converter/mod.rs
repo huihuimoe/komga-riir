@@ -11,7 +11,6 @@ use image::{
     RgbaImage,
 };
 use jxl_oxide::integration::JxlDecoder;
-use oxideav_avif::AvifError;
 use oxideav_pcx::PcxError;
 use oxideav_wbmp::WbmpError;
 use thiserror::Error;
@@ -25,8 +24,6 @@ const JPEG_QUALITY: u8 = 75;
 /// JPEG XL starts with a bare codestream or an ISO BMFF signature box.
 const JPEG_XL_CODESTREAM: &[u8] = b"\xff\x0a";
 const JPEG_XL_CONTAINER: &[u8] = b"\0\0\0\x0cJXL \r\n\x87\n";
-/// `ftyp` brands of AV1-coded HEIF (AVIF): still, sequence, and intra-only.
-const AVIF_BRANDS: [&[u8; 4]; 3] = [b"avif", b"avis", b"avio"];
 /// JPEG 2000 starts with the JP2 signature box or a bare codestream's SOC and SIZ markers.
 const JPEG_2000_FILE: &[u8] = b"\0\0\0\x0cjP  \r\n\x87\n";
 const JPEG_2000_CODESTREAM: &[u8] = b"\xff\x4f\xff\x51";
@@ -228,17 +225,12 @@ impl Opened<'_> {
 /// The decoder of `bytes`, chosen from content; images over [`MAX_PIXELS`] are refused from their
 /// header, before pixels are allocated.
 fn open(bytes: &[u8]) -> Result<Opened<'_>, ImageError> {
-    if let Some(brands) = file_type_brands(bytes) {
-        // The HEIF decoders return whole images: check the size the `ispe` property gives first.
+    if is_iso_bmff(bytes) {
+        // The HEIF decoder returns whole images: check the size the `ispe` property gives first.
         if let Ok(size) = imagesize::blob_size(bytes) {
             check_pixels(size.width as u64, size.height as u64)?;
         }
-        let image = if is_avif(brands) {
-            decode_avif(bytes)?
-        } else {
-            decode_hevc(bytes)?
-        };
-        return Ok(Opened::Decoded(image));
+        return decode_heif(bytes).map(Opened::Decoded);
     }
     if bytes.starts_with(JBIG2_FILE) {
         return decode_jbig2(bytes).map(Opened::Decoded);
@@ -318,7 +310,11 @@ fn open_jpeg_2000(bytes: &[u8]) -> Result<hayro_jpeg2000::Image<'_>, ImageError>
 /// The first page of a JBIG2 file, whose decoder borrows the parsed file. Strict, so that
 /// truncated files fail as with the baseline's reader instead of yielding a partial page.
 fn decode_jbig2(bytes: &[u8]) -> Result<DynamicImage, ImageError> {
-    let file = hayro_jbig2::File::new(bytes, &hayro_jbig2::DecodeSettings { strict: true })
+    let settings = hayro_jbig2::DecodeSettings {
+        strict: true,
+        ..Default::default()
+    };
+    let file = hayro_jbig2::File::new(bytes, &settings)
         .map_err(|error| ImageError::Decode(Box::new(error)))?;
     let page = file
         .page(0)
@@ -327,37 +323,22 @@ fn decode_jbig2(bytes: &[u8]) -> Result<DynamicImage, ImageError> {
     DynamicImage::from_decoder(page).map_err(decode_error)
 }
 
-/// The contents of the `ftyp` box `bytes` starts with, as ISO BMFF files such as HEIF do.
-fn file_type_brands(bytes: &[u8]) -> Option<&[u8]> {
-    let (size, rest) = bytes.split_first_chunk::<4>()?;
-    let contents = rest.strip_prefix(b"ftyp")?;
-    contents.get(
-        ..usize::try_from(u32::from_be_bytes(*size))
-            .ok()?
-            .checked_sub(8)?,
-    )
+/// Whether `bytes` starts with an `ftyp` box, as ISO BMFF files such as HEIF do.
+fn is_iso_bmff(bytes: &[u8]) -> bool {
+    bytes.get(4..8) == Some(b"ftyp")
 }
 
-/// Whether `brands`, the contents of an `ftyp` box, name an AVIF brand.
-fn is_avif(brands: &[u8]) -> bool {
-    // The major brand, a 4-byte minor version, then the compatible brands.
-    brands
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .enumerate()
-        .any(|(index, brand)| index != 1 && AVIF_BRANDS.contains(&brand))
-}
-
-/// The primary image of an HEVC-coded HEIF file, with its crop, rotation, and mirror applied.
-fn decode_hevc(bytes: &[u8]) -> Result<DynamicImage, ImageError> {
-    let options = heifer::Options {
-        // Decode grid tiles on the calling pool thread.
-        max_threads: 1,
-        max_pixels: MAX_PIXELS,
+/// The primary image of an HEVC- or AV1-coded HEIF file, or the first frame of an image sequence
+/// without one, with its crop, rotation, and mirror applied.
+fn decode_heif(bytes: &[u8]) -> Result<DynamicImage, ImageError> {
+    // Decode grid tiles on the calling pool thread.
+    let options = heifer::Options::new()
+        .with_max_threads(1)
+        .with_max_pixels(MAX_PIXELS);
+    let image = match heifer::decode_rgba8(bytes, &options) {
+        Ok(image) => image,
+        Err(error) => first_sequence_frame(bytes, &options)?.ok_or_else(|| heif_error(error))?,
     };
-    let image = heifer::decode_rgba8(bytes, &options)
-        .map_err(|error| ImageError::Decode(Box::new(error)))?;
     let (width, height) = (image.width, image.height);
     if image.has_alpha {
         rgba(width, height, image.data)
@@ -366,20 +347,29 @@ fn decode_hevc(bytes: &[u8]) -> Result<DynamicImage, ImageError> {
     }
 }
 
-/// The primary image of an AVIF file, or the first frame of a sequence, with its crop, rotation,
-/// and mirror applied.
-fn decode_avif(bytes: &[u8]) -> Result<DynamicImage, ImageError> {
-    let mut options = oxideav_avif::DecodeOptions::default();
-    options.max_pixels = Some(MAX_PIXELS);
-    let image = oxideav_avif::decode_with(bytes, &options).map_err(|error| match error {
-        AvifError::LimitExceeded(_) => ImageError::TooLarge,
-        error => ImageError::Decode(Box::new(error)),
-    })?;
-    if image.has_alpha() {
-        rgba(image.width(), image.height(), image.to_rgba8())
-    } else {
-        rgb(image.width(), image.height(), image.to_rgb8())
-    }
+/// Frame 0 of the image sequence in `bytes` at 8 bits, or `None` when there is no sequence.
+fn first_sequence_frame(
+    bytes: &[u8],
+    options: &heifer::Options,
+) -> Result<Option<heifer::Image<u8>>, ImageError> {
+    let Ok(Some(sequence)) = heifer::read_sequence(bytes) else {
+        return Ok(None);
+    };
+    check_pixels(sequence.width.into(), sequence.height.into())?;
+    let frame =
+        heifer::decode_sequence_frame_with_options(bytes, 0, options).map_err(heif_error)?;
+    let samples = frame.to_rgba8();
+    Ok(Some(heifer::Image::new(
+        frame.width,
+        frame.height,
+        8,
+        frame.has_alpha,
+        samples,
+    )))
+}
+
+fn heif_error(error: heifer::Error) -> ImageError {
+    ImageError::Decode(Box::new(error))
 }
 
 fn decode_pcx(bytes: &[u8]) -> Result<DynamicImage, ImageError> {

@@ -262,7 +262,7 @@ pub fn read_entry(path: &Path, name: &str) -> Result<Vec<u8>, RarError> {
 fn extraction_options() -> ArchiveReadOptions<'static> {
     ArchiveReadOptions::new()
         .with_max_member_output_bytes(MAX_MEMBER_BYTES)
-        .with_rar50_dictionary_size_limit(MAX_DICTIONARY_BYTES)
+        .with_max_rar50_dictionary_bytes(MAX_DICTIONARY_BYTES)
         .with_max_reader_workspace_bytes(MAX_WORKSPACE_BYTES)
 }
 

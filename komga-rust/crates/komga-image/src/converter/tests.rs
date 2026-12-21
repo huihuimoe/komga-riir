@@ -251,6 +251,29 @@ fn applies_heif_transforms() {
     }
 }
 
+#[test]
+fn decodes_the_first_frame_of_heif_sequences_with_alpha() {
+    // Two 16x16 frames: red with its left half transparent, then opaque blue.
+    for name in ["sequence.heic", "sequence.avif"] {
+        // Its one `meta` box renamed, the file keeps the sequence but has no primary image.
+        let mut sequence_only = fixture(name);
+        let meta = sequence_only
+            .windows(4)
+            .position(|window| window == b"meta")
+            .expect("Sequence fixture has a primary image");
+        sequence_only[meta..meta + 4].copy_from_slice(b"free");
+        for (kind, bytes) in [("primary", fixture(name)), ("sequence only", sequence_only)] {
+            let image = png_pixels(&bytes).to_rgba8();
+            assert_eq!(image.get_pixel(0, 0)[3], 0, "{name} {kind}: transparent");
+            let [red, green, blue, alpha] = image.get_pixel(15, 15).0;
+            assert!(
+                red > 224 && green < 32 && blue < 32 && alpha == 255,
+                "{name} {kind}: opaque red, got {red} {green} {blue} {alpha}"
+            );
+        }
+    }
+}
+
 fn png_pixels(bytes: &[u8]) -> DynamicImage {
     decoded(
         &convert(bytes, ImageType::Png).expect("To PNG"),
