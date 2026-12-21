@@ -8,10 +8,9 @@ use komga_types::{Book, BookId, Library};
 use tokio::task;
 use tracing::info;
 
-use super::{BookConverter, ConversionError, ZIP, book_path};
+use super::{BookConverter, ConversionError, MEDIA_TYPE_EXTENSIONS, ZIP, book_path};
 use crate::library::file_operation::{PendingFile, SourceAfter};
 use crate::library::scanning::scan_file;
-use crate::tasks::emitter::MEDIA_TYPE_EXTENSIONS;
 
 impl BookConverter {
     pub async fn repair_extension(&self, id: &BookId) -> Result<(), ConversionError> {

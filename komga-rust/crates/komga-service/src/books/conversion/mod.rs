@@ -47,6 +47,15 @@ pub(crate) const CONVERTIBLE_TYPES: [&str; 2] = [
     "application/x-rar-compressed; version=4",
     "application/x-rar-compressed; version=5",
 ];
+/// Kotlin `BookConverter.mediaTypeToExtension`, extended with `.mobi` (spec §16.4).
+pub(crate) const MEDIA_TYPE_EXTENSIONS: [(&str, &str); 6] = [
+    ("application/x-rar-compressed; version=4", "cbr"),
+    ("application/x-rar-compressed; version=5", "cbr"),
+    ("application/zip", "cbz"),
+    ("application/pdf", "pdf"),
+    ("application/epub+zip", "epub"),
+    ("application/x-mobipocket-ebook", "mobi"),
+];
 const ZIP: &str = "application/zip";
 /// Upper bound per in-memory skip/failure set so long-running servers cannot grow unboundedly.
 const MAX_TRACKED_BOOKS: usize = 10_000;

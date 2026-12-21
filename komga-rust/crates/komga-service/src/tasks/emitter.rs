@@ -4,15 +4,7 @@ use komga_db::{BookDao, BookHash, DbError, DbTransaction};
 use komga_scheduler::{LOW_PRIORITY, LOWEST_PRIORITY, Task};
 use komga_types::Library;
 
-/// Kotlin `BookConverter.mediaTypeToExtension`, extended with `.mobi` (spec §16.4).
-pub(crate) const MEDIA_TYPE_EXTENSIONS: [(&str, &str); 6] = [
-    ("application/x-rar-compressed; version=4", "cbr"),
-    ("application/x-rar-compressed; version=5", "cbr"),
-    ("application/zip", "cbz"),
-    ("application/pdf", "pdf"),
-    ("application/epub+zip", "epub"),
-    ("application/x-mobipocket-ebook", "mobi"),
-];
+use crate::books::conversion::MEDIA_TYPE_EXTENSIONS;
 
 /// The follow-ups Kotlin `TaskHandler` queues after a successful `ScanLibrary`, in its order.
 pub(crate) async fn scan_follow_ups(
