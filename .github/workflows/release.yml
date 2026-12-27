@@ -110,6 +110,8 @@ jobs:
           if-no-files-found: error
 
   binary_release:
+    permissions:
+      contents: read
     name: Release binary (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
     needs:
@@ -128,7 +130,7 @@ jobs:
             docker_arch: arm64
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
-          - runner: macos-15
+          - runner: ubuntu-24.04
             target: aarch64-apple-darwin
     env:
       VERSION: ${{ needs.version.outputs.version_next }}
@@ -183,6 +185,14 @@ jobs:
       - name: Setup Rust toolchain
         if: ${{ !matrix.docker_arch }}
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup macOS cross-compilation
+        if: matrix.target == 'aarch64-apple-darwin'
+        uses: ShintoKosei/apple-cross-action/actions/setup@v1
+        with:
+          accept-apple-sdk-license: "true"
 
       - name: Build and package
         if: ${{ !matrix.docker_arch }}
