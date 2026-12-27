@@ -1,2 +1,3 @@
-[build]
+# Merge with target-specific linker flags from apple-cross-action.
+[target.'cfg(all())']
 rustflags = ["--cfg", "tokio_unstable"]
